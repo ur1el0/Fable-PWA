@@ -69,10 +69,16 @@ function saveReaderPreferences(prefs: ReaderPreferences): void {
 
 function loadSession(): AccountSession | null {
   try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    // Clear any legacy persistent localStorage token to avoid cross-session XSS exposure.
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AccountSession;
-    if (parsed?.accessToken && parsed?.user?.id) {
+    if (
+      parsed?.accessToken &&
+      !parsed.accessToken.startsWith('offline-token-') &&
+      parsed?.user?.id
+    ) {
       return parsed;
     }
     return null;
@@ -83,11 +89,12 @@ function loadSession(): AccountSession | null {
 
 function persistSession(session: AccountSession | null): void {
   try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     if (!session) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
       setActiveOwnerId(null);
     } else {
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
       setActiveOwnerId(session.user.id);
     }
   } catch {
@@ -535,28 +542,12 @@ export const useFableStore = create<FableAppState>((set, get) => ({
       set({ readingStats: stats });
       return true;
     } catch (err: any) {
-      // Allow local offline demo sign-in when Render free tier is asleep (503) or unreachable
-      if (err instanceof ApiException && err.statusCode !== 503 && err.statusCode < 500) {
-        set({ isAuthBusy: false, authError: err.message });
-        return false;
-      }
-      const localSession: AccountSession = {
-        accessToken: `offline-token-${Date.now()}`,
-        user: {
-          id: `offline-${email.toLowerCase().replace(/[^a-z0-9]/g, '') || 'reader'}`,
-          email: email.trim(),
-          displayName: email.split('@')[0] || 'Fable Writer',
-          bio: 'Reading and writing in offline-first mode.',
-        },
-      };
-      persistSession(localSession);
-      await get().refreshLocalStories();
-      set({
-        session: localSession,
-        isAuthBusy: false,
-        statusMessage: 'Signed in locally (cloud server asleep; changes will sync when online).',
-      });
-      return true;
+      const message =
+        err instanceof ApiException
+          ? err.message
+          : 'Unable to reach the server. Please check your connection and try again.';
+      set({ isAuthBusy: false, authError: message });
+      return false;
     }
   },
 
@@ -626,14 +617,18 @@ export const useFableStore = create<FableAppState>((set, get) => ({
     set({ isAuthBusy: true, authError: null });
     try {
       await fableApiService.resetPassword(email, newPassword);
-      set({ isAuthBusy: false, statusMessage: 'Password reset completed.' });
-      return true;
-    } catch (err: any) {
       set({
         isAuthBusy: false,
-        statusMessage: 'Password reset recorded.',
+        statusMessage: 'If an account matches this email, recovery instructions have been sent.',
       });
       return true;
+    } catch (err: any) {
+      const message =
+        err instanceof ApiException
+          ? err.message
+          : 'Password reset failed. Please try again shortly.';
+      set({ isAuthBusy: false, authError: message });
+      return false;
     }
   },
 

@@ -52,11 +52,16 @@ export function validateServerUrl(
     };
   }
 
-  if (options.requireHttps && parsed.protocol !== 'https:') {
+  const isLocalHost =
+    parsed.hostname === 'localhost' ||
+    parsed.hostname === '127.0.0.1' ||
+    parsed.hostname === '[::1]';
+  const requireHttps = options.requireHttps ?? !isLocalHost;
+  if (requireHttps && parsed.protocol !== 'https:') {
     return {
       isValid: false,
       normalizedUrl: null,
-      errorMessage: 'HTTPS is required for production endpoints.',
+      errorMessage: 'HTTPS is required for non-localhost endpoints.',
     };
   }
 
@@ -104,12 +109,40 @@ export function sanitizeImageUrl(rawUrl?: string | null): string | null {
   if (!rawUrl) return null;
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith('data:image/')) {
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^data:image\/svg\+xml[;,]/i.test(trimmed)) {
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(trimmed).toLowerCase();
+      } catch {
+        return trimmed.toLowerCase();
+      }
+    })();
+    if (/<script|on\w+\s*=|javascript:|foreignobject/i.test(decoded)) {
+      return null;
+    }
     return trimmed;
   }
   try {
     const parsed = new URL(trimmed);
     if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeExternalUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname) {
       return parsed.toString();
     }
     return null;

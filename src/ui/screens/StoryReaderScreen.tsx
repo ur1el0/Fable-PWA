@@ -479,23 +479,44 @@ export function StoryReaderScreen({
                 >
                   {activeChapter.pages.map((page) => {
                     const retryCount = failedComicPages[page.index] ?? 0;
+                    const failed = retryCount > 0;
                     return (
                       <div
-                        key={`${page.index}-${retryCount}`}
+                        key={page.index}
                         className="relative min-h-72 w-full bg-[var(--surface-sunken)]"
                       >
-                        <img
-                          src={page.imageUrl}
-                          alt={`Page ${page.index + 1}`}
-                          referrerPolicy="no-referrer"
-                          className="block w-full select-none"
-                          onError={() =>
-                            setFailedComicPages((prev) => ({
-                              ...prev,
-                              [page.index]: (prev[page.index] ?? 0) + 1,
-                            }))
-                          }
-                        />
+                        {failed ? (
+                          <div className="flex min-h-72 flex-col items-center justify-center gap-3 p-6 text-center">
+                            <p className="text-sm text-[var(--text-secondary)]">
+                              Page {page.index + 1} failed to load.
+                            </p>
+                            <button
+                              type="button"
+                              className="fable-btn fable-btn-secondary text-xs"
+                              onClick={() =>
+                                setFailedComicPages((prev) => ({
+                                  ...prev,
+                                  [page.index]: 0,
+                                }))
+                              }
+                            >
+                              Retry image
+                            </button>
+                          </div>
+                        ) : (
+                          <img
+                            src={page.imageUrl}
+                            alt={`Page ${page.index + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="block w-full select-none"
+                            onError={() =>
+                              setFailedComicPages((prev) => ({
+                                ...prev,
+                                [page.index]: (prev[page.index] ?? 0) + 1,
+                              }))
+                            }
+                          />
+                        )}
                       </div>
                     );
                   })}

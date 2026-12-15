@@ -181,10 +181,10 @@ export function AccountScreen() {
                       id="account-password"
                       type={showPassword ? 'text' : 'password'}
                       required
-                      minLength={6}
+                      minLength={authMode === 'REGISTER' ? 12 : 6}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 6 characters"
+                      placeholder={authMode === 'REGISTER' ? 'Minimum 12 characters' : 'Enter password'}
                       className="fable-input pr-11"
                     />
                     <button

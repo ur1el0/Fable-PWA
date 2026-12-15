@@ -13,6 +13,7 @@ import type {
 import {
   DEFAULT_HOSTED_API_BASE_URL,
   SAME_ORIGIN_PROXY_API_BASE_URL,
+  sanitizeExternalUrl,
   sanitizeImageUrl,
   validateServerUrl,
 } from './serverUrlValidator';
@@ -266,7 +267,7 @@ export function mapStoryDto(
     contentFormat,
     coverImageUrl: sanitizeImageUrl(dto.cover_image_url ?? dto.coverImageUrl ?? dto.cover_url),
     externalId: dto.external_id ?? dto.externalId ?? (provider !== 'FABLE' ? rawId : null),
-    sourceUrl: dto.source_url ?? dto.sourceUrl ?? null,
+    sourceUrl: sanitizeExternalUrl(dto.source_url ?? dto.sourceUrl ?? null),
     chapters,
   };
 }
@@ -383,21 +384,20 @@ export const fableApiService = {
   },
 
   async publishStory(submission: StorySubmission, accessToken: string): Promise<Story> {
+    const combinedContent = submission.chapters.map((c) => c.content).join('\n\n');
+    const firstChapterTitle = submission.chapters[0]?.title || undefined;
+    const words = combinedContent.trim().split(/\s+/).filter(Boolean).length;
     const data = await requestJson<any>('stories', {
       method: 'POST',
       accessToken,
       body: {
         title: submission.title,
-        author: submission.author,
-        author_bio: submission.authorBio,
         genre: submission.genre,
+        chapter: firstChapterTitle,
         synopsis: submission.synopsis,
-        accent_hex: submission.accentHex ?? '#3949AB',
-        chapters: submission.chapters.map((c, index) => ({
-          index,
-          title: c.title,
-          content: c.content,
-        })),
+        content: combinedContent,
+        readTimeMinutes: Math.max(1, Math.ceil(words / 220)),
+        contentFormat: 'PROSE',
       },
     });
     return mapStoryDto(data, 'FABLE');
@@ -408,18 +408,19 @@ export const fableApiService = {
     submission: StorySubmission,
     accessToken: string
   ): Promise<Story> {
+    const combinedContent = submission.chapters.map((c) => c.content).join('\n\n');
+    const firstChapterTitle = submission.chapters[0]?.title || undefined;
+    const words = combinedContent.trim().split(/\s+/).filter(Boolean).length;
     const data = await requestJson<any>(`stories/${encodeURIComponent(storyId)}`, {
       method: 'PATCH',
       accessToken,
       body: {
         title: submission.title,
         genre: submission.genre,
+        chapter: firstChapterTitle,
         synopsis: submission.synopsis,
-        chapters: submission.chapters.map((c, index) => ({
-          index,
-          title: c.title,
-          content: c.content,
-        })),
+        content: combinedContent,
+        readTimeMinutes: Math.max(1, Math.ceil(words / 220)),
       },
     });
     return mapStoryDto(data, 'FABLE');
@@ -435,7 +436,7 @@ export const fableApiService = {
   async register(email: string, password: string, displayName: string): Promise<AccountSession> {
     const data = await requestJson<any>('auth/register', {
       method: 'POST',
-      body: { email, password, display_name: displayName },
+      body: { email, password, name: displayName },
     });
     return mapSessionDto(data);
   },
@@ -456,15 +457,15 @@ export const fableApiService = {
     const data = await requestJson<any>('auth/me', {
       method: 'PATCH',
       accessToken,
-      body: { display_name: displayName, bio },
+      body: { name: displayName, bio },
     });
     return mapUserDto(data);
   },
 
-  async resetPassword(email: string, newPassword: string): Promise<void> {
-    await requestJson<any>('auth/password-reset', {
+  async resetPassword(email: string, _newPassword?: string): Promise<void> {
+    await requestJson<any>('auth/password-reset/request', {
       method: 'POST',
-      body: { email, new_password: newPassword },
+      body: { email },
     });
   },
 
@@ -479,28 +480,26 @@ export const fableApiService = {
     session: ReadingSessionRecord,
     accessToken: string
   ): Promise<ReadingStatsSummary | null> {
-    const data = await requestJson<any>('me/reading-sessions', {
+    const data = await requestJson<any>('auth/me/reading-sessions', {
       method: 'POST',
       accessToken,
       body: {
-        session_id: session.sessionId,
-        story_id: session.storyId,
-        chapter_index: session.chapterIndex,
-        duration_seconds: session.durationSeconds,
-        words_read: session.wordsRead,
-        completed_story: session.completedStory,
-        ended_at: session.endedAtIso,
+        id: session.sessionId,
+        storyId: session.storyId,
+        secondsRead: Math.max(3, Math.round(session.durationSeconds)),
+        readAtUtc: session.endedAtIso,
+        isCompleted: session.completedStory,
       },
     });
     if (!data) return null;
     return {
-      totalReadingMinutes: Number(data.total_reading_minutes ?? 0),
-      totalWordsRead: Number(data.total_words_read ?? 0),
-      completedStoriesCount: Number(data.completed_stories_count ?? 0),
-      activeDaysLast7: Number(data.active_days_last_7 ?? 0),
-      currentStreakDays: Number(data.current_streak_days ?? 0),
-      sessionsCount: Number(data.sessions_count ?? 0),
-      lastReadAtIso: data.last_read_at ?? null,
+      totalReadingMinutes: Number(data.totalMinutesRead ?? data.total_reading_minutes ?? 0),
+      totalWordsRead: Number(data.totalWordsRead ?? data.total_words_read ?? 0),
+      completedStoriesCount: Number(data.storiesReadCount ?? data.completed_stories_count ?? 0),
+      activeDaysLast7: Number(data.activeDaysLast7 ?? data.active_days_last_7 ?? 0),
+      currentStreakDays: Number(data.streakDays ?? data.current_streak_days ?? 0),
+      sessionsCount: Number(data.sessionsCount ?? data.sessions_count ?? 0),
+      lastReadAtIso: data.lastReadAt ?? data.last_read_at ?? null,
     };
   },
 };
@@ -509,9 +508,9 @@ function mapUserDto(dto: Record<string, any>): AuthUser {
   return {
     id: String(dto.id ?? dto.user_id ?? 'user'),
     email: String(dto.email ?? ''),
-    displayName: String(dto.display_name ?? dto.displayName ?? 'Reader'),
+    displayName: String(dto.name ?? dto.display_name ?? dto.displayName ?? 'Reader'),
     bio: String(dto.bio ?? ''),
-    createdAt: dto.created_at ?? null,
+    createdAt: dto.createdAtUtc ?? dto.created_at ?? null,
   };
 }
 
